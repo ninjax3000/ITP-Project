@@ -80,7 +80,7 @@ double calculateSubtotal(const int cartFoodIds[], const int cartQuantities[],
 void increaseOrderCapacity(int*& orderIds, string*& customerNames,
                            string*& phoneNumbers, string*& addresses,
                            double*& orderTotals, string*& orderStatuses,
-                           int& capacity) {
+                           int& capacity, int orderCount) {
     int newCapacity = capacity * 2;
     int* newOrderIds = new int[newCapacity];
     string* newCustomerNames = new string[newCapacity];
@@ -89,7 +89,7 @@ void increaseOrderCapacity(int*& orderIds, string*& customerNames,
     double* newOrderTotals = new double[newCapacity];
     string* newOrderStatuses = new string[newCapacity];
 
-    for (int i = 0; i < capacity; i++) {
+    for (int i = 0; i < orderCount; i++) {
         newOrderIds[i] = orderIds[i];
         newCustomerNames[i] = customerNames[i];
         newPhoneNumbers[i] = phoneNumbers[i];
@@ -116,9 +116,10 @@ void increaseOrderCapacity(int*& orderIds, string*& customerNames,
 
 // Increase the capacity of the parallel arrays that hold receipt line items.
 void increaseOrderItemCapacity(int*& itemOrderIds, int*& itemFoodIds,
-                               int*& itemQuantities, int& capacity, int itemCount) {
+                               int*& itemQuantities, int& capacity, int itemCount,
+                               int requiredCount) {
     int newCapacity = capacity * 2;
-    while (newCapacity < itemCount) {
+    while (newCapacity < requiredCount) {
         newCapacity *= 2;
     }
 
@@ -126,7 +127,7 @@ void increaseOrderItemCapacity(int*& itemOrderIds, int*& itemFoodIds,
     int* newItemFoodIds = new int[newCapacity];
     int* newItemQuantities = new int[newCapacity];
 
-    for (int i = 0; i < capacity; i++) {
+    for (int i = 0; i < itemCount; i++) {
         newItemOrderIds[i] = itemOrderIds[i];
         newItemFoodIds[i] = itemFoodIds[i];
         newItemQuantities[i] = itemQuantities[i];
@@ -187,7 +188,8 @@ void printReceipt(int orderIndex, const int orderIds[], const string customerNam
     cout << "===============================================================\n";
 }
 
-void placeNewOrder(int foodIds[], const string foodNames[], const double prices[],
+void placeNewOrder(const int foodIds[], const string foodNames[],
+                   const double prices[], const string categories[],
                    int*& orderIds, string*& customerNames, string*& phoneNumbers,
                    string*& addresses, double*& orderTotals, string*& orderStatuses,
                    int& orderCount, int& orderCapacity,
@@ -200,12 +202,85 @@ void placeNewOrder(int foodIds[], const string foodNames[], const double prices[
     int cartFoodIds[FOOD_COUNT];
     int cartQuantities[FOOD_COUNT];
     int cartItemCount = 0;
+    bool addingItems = true;
 
     cout << "\nEnter food IDs to add items. Enter 0 when your cart is ready.\n";
-    displayFoodMenu(foodIds, foodNames, prices,
-                    // The category list is displayed by the main menu handler.
-                    // This call is replaced below with the locally supplied category array.
-                    nullptr);
+    while (addingItems) {
+        displayFoodMenu(foodIds, foodNames, prices, categories);
+        int selectedFoodId = readInt("Enter a food ID (0 to finish): ", 0, FOOD_COUNT);
+        if (selectedFoodId == 0) {
+            addingItems = false;
+        } else {
+            int foodIndex = findFoodIndex(selectedFoodId, foodIds);
+            if (foodIndex == -1) {
+                cout << "That food ID does not exist.\n";
+            } else {
+                int quantity = readInt("Enter quantity: ", 1, 10000);
+                int existingCartIndex = -1;
+                for (int i = 0; i < cartItemCount; i++) {
+                    if (cartFoodIds[i] == selectedFoodId) {
+                        existingCartIndex = i;
+                    }
+                }
+                if (existingCartIndex != -1) {
+                    cartQuantities[existingCartIndex] += quantity;
+                    cout << "Quantity updated in your cart.\n";
+                } else if (cartItemCount < FOOD_COUNT) {
+                    cartFoodIds[cartItemCount] = selectedFoodId;
+                    cartQuantities[cartItemCount] = quantity;
+                    cartItemCount++;
+                    cout << foodNames[foodIndex] << " added to your cart.\n";
+                }
+            }
+        }
+    }
+
+    if (cartItemCount == 0) {
+        cout << "No items were selected. The order was not placed.\n";
+        return;
+    }
+
+    double subtotal = calculateSubtotal(cartFoodIds, cartQuantities,
+                                        cartItemCount, foodIds, prices);
+    double total = subtotal + DELIVERY_CHARGE;
+    cout << "\nSubtotal: $" << fixed << setprecision(2) << subtotal << '\n';
+    cout << "Delivery charge: $" << DELIVERY_CHARGE << '\n';
+    cout << "Total: $" << total << '\n';
+    cout << "1. Confirm order\n2. Cancel order\n";
+    int confirmation = readInt("Choose an option: ", 1, 2);
+    if (confirmation == 2) {
+        cout << "Order cancelled. No order record was created.\n";
+        return;
+    }
+
+    if (orderCount == orderCapacity) {
+        increaseOrderCapacity(orderIds, customerNames, phoneNumbers, addresses,
+                              orderTotals, orderStatuses, orderCapacity, orderCount);
+    }
+    if (itemCount + cartItemCount > itemCapacity) {
+        increaseOrderItemCapacity(itemOrderIds, itemFoodIds, itemQuantities,
+                                  itemCapacity, itemCount, itemCount + cartItemCount);
+    }
+
+    int newOrderId = nextOrderId++;
+    orderIds[orderCount] = newOrderId;
+    customerNames[orderCount] = customerName;
+    phoneNumbers[orderCount] = phoneNumber;
+    addresses[orderCount] = address;
+    orderTotals[orderCount] = total;
+    orderStatuses[orderCount] = "Confirmed";
+    orderCount++;
+
+    for (int i = 0; i < cartItemCount; i++) {
+        itemOrderIds[itemCount] = newOrderId;
+        itemFoodIds[itemCount] = cartFoodIds[i];
+        itemQuantities[itemCount] = cartQuantities[i];
+        itemCount++;
+    }
+
+    printReceipt(orderCount - 1, orderIds, customerNames, phoneNumbers, addresses,
+                 orderTotals, orderStatuses, itemOrderIds, itemFoodIds,
+                 itemQuantities, itemCount, foodIds, foodNames, prices);
 }
 
 void viewAllOrders(const int orderIds[], const string customerNames[],
@@ -319,95 +394,11 @@ int main() {
                 displayFoodMenu(foodIds, foodNames, prices, categories);
                 break;
             case 2:
-                // Order entry is implemented here so the food categories remain ordinary arrays.
-                {
-                    string customerName = readNonEmptyLine("Customer name: ");
-                    string phoneNumber = readNonEmptyLine("Phone number: ");
-                    string address = readNonEmptyLine("Delivery address: ");
-                    int cartFoodIds[FOOD_COUNT];
-                    int cartQuantities[FOOD_COUNT];
-                    int cartItemCount = 0;
-                    bool addingItems = true;
-
-                    while (addingItems) {
-                        displayFoodMenu(foodIds, foodNames, prices, categories);
-                        int selectedFoodId = readInt("Enter a food ID (0 to finish): ", 0, FOOD_COUNT);
-                        if (selectedFoodId == 0) {
-                            addingItems = false;
-                        } else {
-                            int foodIndex = findFoodIndex(selectedFoodId, foodIds);
-                            if (foodIndex == -1) {
-                                cout << "That food ID does not exist.\n";
-                            } else {
-                                int quantity = readInt("Enter quantity: ", 1, 10000);
-                                int existingCartIndex = -1;
-                                for (int i = 0; i < cartItemCount; i++) {
-                                    if (cartFoodIds[i] == selectedFoodId) {
-                                        existingCartIndex = i;
-                                    }
-                                }
-                                if (existingCartIndex != -1) {
-                                    cartQuantities[existingCartIndex] += quantity;
-                                    cout << "Quantity updated in your cart.\n";
-                                } else if (cartItemCount < FOOD_COUNT) {
-                                    cartFoodIds[cartItemCount] = selectedFoodId;
-                                    cartQuantities[cartItemCount] = quantity;
-                                    cartItemCount++;
-                                    cout << foodNames[foodIndex] << " added to your cart.\n";
-                                }
-                            }
-                        }
-                    }
-
-                    if (cartItemCount == 0) {
-                        cout << "No items were selected. The order was not placed.\n";
-                        break;
-                    }
-
-                    double subtotal = calculateSubtotal(cartFoodIds, cartQuantities,
-                                                        cartItemCount, foodIds, prices);
-                    double total = subtotal + DELIVERY_CHARGE;
-                    cout << "\nSubtotal: $" << fixed << setprecision(2) << subtotal << '\n';
-                    cout << "Delivery charge: $" << DELIVERY_CHARGE << '\n';
-                    cout << "Total: $" << total << '\n';
-                    cout << "1. Confirm order\n2. Cancel order\n";
-                    int confirmation = readInt("Choose an option: ", 1, 2);
-                    if (confirmation == 2) {
-                        cout << "Order cancelled. No order record was created.\n";
-                        break;
-                    }
-
-                    if (orderCount == orderCapacity) {
-                        increaseOrderCapacity(orderIds, customerNames, phoneNumbers,
-                                              addresses, orderTotals, orderStatuses, orderCapacity);
-                    }
-                    if (itemCount + cartItemCount > itemCapacity) {
-                        increaseOrderItemCapacity(itemOrderIds, itemFoodIds, itemQuantities,
-                                                  itemCapacity, itemCount + cartItemCount);
-                    }
-
-                    int newOrderId = nextOrderId++;
-                    orderIds[orderCount] = newOrderId;
-                    customerNames[orderCount] = customerName;
-                    phoneNumbers[orderCount] = phoneNumber;
-                    addresses[orderCount] = address;
-                    orderTotals[orderCount] = total;
-                    orderStatuses[orderCount] = "Confirmed";
-                    orderCount++;
-
-                    for (int i = 0; i < cartItemCount; i++) {
-                        itemOrderIds[itemCount] = newOrderId;
-                        itemFoodIds[itemCount] = cartFoodIds[i];
-                        itemQuantities[itemCount] = cartQuantities[i];
-                        itemCount++;
-                    }
-
-                    int newOrderIndex = findOrderIndex(newOrderId, orderIds, orderCount);
-                    printReceipt(newOrderIndex, orderIds, customerNames, phoneNumbers,
-                                 addresses, orderTotals, orderStatuses, itemOrderIds,
-                                 itemFoodIds, itemQuantities, itemCount, foodIds,
-                                 foodNames, prices);
-                }
+                placeNewOrder(foodIds, foodNames, prices, categories,
+                              orderIds, customerNames, phoneNumbers, addresses,
+                              orderTotals, orderStatuses, orderCount, orderCapacity,
+                              itemOrderIds, itemFoodIds, itemQuantities, itemCount,
+                              itemCapacity, nextOrderId);
                 break;
             case 3:
                 viewAllOrders(orderIds, customerNames, orderTotals, orderStatuses, orderCount);
